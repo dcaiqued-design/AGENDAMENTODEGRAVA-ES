@@ -524,3 +524,26 @@ body.rural {
 .channel-settings-sections summary{cursor:pointer;font-weight:600}
 .source-info,.channel-settings-sections p{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 @media(max-width:600px){.disk-dashboard{gap:12px;flex-wrap:wrap}.disk-legend{min-width:180px}.disk-legend b{font-size:15px}.global-actions{width:100%}}
+
+/* Expandable overview and unified controls */
+.overview-detail[hidden],.disk-dashboard[hidden],#overview-rows[hidden],.local-channel>.audio-rail[hidden]{display:none!important}
+.overview-detail{margin-top:14px;padding:16px;border:1px solid #a4d6ff38;border-radius:14px;background:#e6f4ff0b}
+.overview-detail-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+.overview-detail-head .btn{color:#edf5ff;background:#ffffff12;border-color:#a4d6ff38}
+#page-dashboard .overview-summary .stat[aria-expanded=true]{border-color:var(--stat-accent);background:#e6f4ff20}
+.overview-chart-row{display:grid;grid-template-columns:minmax(160px,1fr) minmax(80px,1fr);gap:16px;align-items:center;padding:10px 0;border-bottom:1px solid #ffffff19}
+.overview-chart-row strong,.overview-chart-row small{display:block;overflow-wrap:anywhere}
+.overview-chart-row small{color:#abc2dc;margin-top:4px}
+.overview-track{height:9px;border-radius:20px;background:#ffffff18;overflow:hidden}
+.overview-track span{display:block;height:100%;background:linear-gradient(90deg,#468ed9,#79dbff);border-radius:20px}
+:where(form,.modal,.formgrid,.channel-settings-sections,.field) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea){box-sizing:border-box;border-radius:12px;border:1px solid var(--border);min-height:42px;padding:10px 13px;background:linear-gradient(155deg,#ffffff15,transparent),var(--card);color:inherit;font:inherit;box-shadow:inset 0 1px 2px #ffffff18,0 2px 5px #102e490b;max-width:100%}
+:where(form,.modal,.formgrid,.channel-settings-sections,.field) :is(input,select,textarea):focus-visible{outline:2px solid #559bda;outline-offset:2px}
+:where(form,.modal,.formgrid,.channel-settings-sections,.field) :is(input[readonly],input:disabled,select:disabled){opacity:.8;background:var(--card);border-style:dashed;cursor:default}
+.technical-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding-top:12px}
+.technical-fields label,#bind-form label,#new-source label{display:grid;gap:5px;font-size:12px;font-weight:500}
+.technical-fields input,.technical-fields select,#bind-form input,#bind-form select,#new-source input,#new-source select{width:100%;min-width:0}
+.local-channel .channel-telemetry{font-variant-numeric:tabular-nums}
+.local-channel .channel-telemetry>div{padding:6px 4px;border-bottom:1px solid #ffffff15}
+.local-channel .channel-telemetry small{letter-spacing:.035em;text-transform:uppercase}
+.attention-metrics b{overflow-wrap:anywhere;text-align:right;min-width:0}
+@media(max-width:600px){.technical-fields,.overview-chart-row{grid-template-columns:1fr}}
