@@ -69,7 +69,7 @@ channelCard=function(i){
  </div><div class="channel-viewport"><span>Monitor de vídeo indisponível</span></div>
  <div class="channel-meter channel-telemetry">
   <div><small>Captura</small><span class="rec-state ${r&&online?'recording':''}"><span class="rec-dot"></span>${state}</span></div>
-  <div><small>Tempo de sessão</small><strong class="capture-clock">${r&&online?clock(r):'—'}</strong></div>
+  <div><small>Protocolo de entrada</small><strong>${safe(s?.protocol?.toUpperCase()||"—")}</strong></div><div><small>Monitor</small><strong>${s?.preview_path?"WebRTC":"—"}</strong></div><div><small>Vídeo / FPS</small><strong>Não medido</strong></div><div><small>Áudio / captura</small><strong>${s?"AAC · 128 kbps (saída)":"—"}</strong></div><div><small>Tamanho do arquivo</small><strong>${r?fileSize(r.file_size_bytes):"—"}</strong></div><div><small>Tempo de sessão</small><strong class="capture-clock">${r&&online?clock(r):'—'}</strong></div>
   <div><small>Última sessão</small><strong class="${['failed','interrupted'].includes(previous?.status)?'capture-error':''}" title="${safe(previous?.error||'')}">${safe(result)}</strong></div>
  </div><div class="channel-controls"><small>${pilot?(s?.preview_path?'Monitor WebRTC':'Monitor WebRTC não configurado'):'Canal fora do piloto'}</small>
   <div class="channel-btns">${pilot?`<button class="mini-control" data-capture="${i}" data-recording="${Boolean(r)}" ${!online||pending||!s||(!r&&!health.ffmpeg)?'disabled':''} onclick="toggleRecord(${i})" aria-label="${r?'Parar':'Gravar'} canal ${i+1}">${r?'■ STOP':'● REC'}</button>
@@ -92,6 +92,7 @@ stopAll=()=>action(async()=>{
  toast(failures ? failures+' sessão(ões) com falha ao finalizar.' : 'Gravações finalizadas.');
 });
 chooseRecord=()=>{if(!online)return toast('Inicie o agente local.');openModal('Gravação no computador local',pilotSlots.filter(i=>source(i)&&!active(i)).map(i=>`<button class="btn" onclick="closeModal();toggleRecord(${i})">Canal ${i+1}: ${safe(source(i)?.name||'Sem fonte')}</button>`).join(''),true);};
+const monitorAudio={};
 channelDetails=i=>{
  if(!pilotSlots.includes(i)||!online)return;
  const options=list=>list.map(s=>`<option value="${safe(s.id)}">${safe(s.name)} · ${safe(s.protocol.toUpperCase())}</option>`).join('');
@@ -100,12 +101,15 @@ channelDetails=i=>{
  openModal('Configurações · Canal '+(i+1),`<form id="bind-form"><label>Fonte cadastrada<select name="existing"><option value="">Escolha uma fonte</option>${options(sources)}</select></label><button class="btn primary">Usar fonte cadastrada</button></form><details ${sources.length?'':'open'}><summary>Cadastrar nova fonte</summary><form id="new-source"><label>Nome<input name="name" required maxlength="100"></label><label>Protocolo<select name="protocol"><option>rtmp</option><option>rtmps</option><option>srt</option></select></label><label>Endereços recentes<select name="recent"><option value="">Digitar URL</option>${options(recent)}</select></label><button type="button" class="btn small" id="clear-recent">Limpar histórico</button><label>URL<input name="url" type="password" autocomplete="off" required></label><button class="btn primary">Cadastrar e usar</button></form></details><p id="bind-error" role="alert"></p>`,true);
  const saved=$('bind-form'),form=$('new-source');
  const technical=document.createElement('div');technical.className='channel-settings-sections';
- technical.innerHTML='<details><summary>Áudio</summary><p>Medição de pico CH 1 / CH 2 em dBFS. Disponível para fontes locais compatíveis.</p></details><details><summary>Vídeo e visualização</summary><p>Preview WebRTC em 16:9. Resolução e FPS seguem a origem. Ajustes de codificação ainda não integrados.</p></details><details><summary>Recepção</summary><p>Selecione a fonte e o protocolo nos campos acima. RTMP, RTMPS e SRT são aceitos pelo agente.</p></details><details><summary>Transmissão</summary><p>Saída de retransmissão ainda não implementada.</p></details><details><summary>Gravação</summary><p>Captura MP4 pelo FFmpeg. Confira o arquivo finalizado no histórico.</p></details>';
+ const fixedField=(name,value)=>'<label>'+name+'<input readonly value="'+safe(value)+'"></label>';
+ const group=(name,fields)=>'<details open><summary>'+name+'</summary><div class="technical-fields">'+fields.join('')+'</div></details>';
+ technical.innerHTML=group('Áudio',[fixedField('Medição','Pico · dBFS'),fixedField('Canais monitorados','CH 1 / CH 2'),fixedField('Codec de gravação','AAC'),fixedField('Bitrate de gravação','128 kbps')])+group('Vídeo',[fixedField('Resolução','Igual à origem'),fixedField('Quadros por segundo','Igual à origem'),fixedField('Codec','Cópia da origem')])+group('Recepção',[fixedField('Timeout de leitura','8 segundos'),fixedField('Protocolos aceitos','RTMP / RTMPS / SRT')])+group('Visualização',[fixedField('Monitor','WebRTC'),fixedField('Proporção','16:9'),'<label>Exibir medidores<select id="monitor-audio-choice"><option value="yes">Sim</option><option value="no">Não</option></select></label>'])+group('Transmissão',[fixedField('Saída','Não implementada')])+group('Gravação',[fixedField('Formato','MP4'),fixedField('Processamento','FFmpeg')]);
+ const audioChoice=technical.querySelector('#monitor-audio-choice');audioChoice.value=monitorAudio[i]===false?'no':'yes';audioChoice.onchange=()=>{monitorAudio[i]=audioChoice.value==='yes';renderLocalSignalCards();};
  form.closest('details').after(technical);
  saved.existing.value=source(i)?.id||'';
- const info=document.createElement('p');info.className='source-info';saved.existing.after(info); const showSource=()=>{const item=sources.find(s=>s.id===saved.existing.value);info.textContent=item?item.protocol.toUpperCase()+' · '+(item.preview_path?'rtmp://127.0.0.1:1935/'+item.preview_path:'Endereço protegido no agente'):'Selecione uma fonte para recuperar os dados.';};saved.existing.onchange=showSource;showSource();
+ const info=document.createElement('label');info.textContent='URL cadastrada';const address=document.createElement('input');address.readOnly=true;info.append(address);saved.existing.after(info); const showSource=()=>{const item=sources.find(s=>s.id===saved.existing.value);address.value=item?.display_url||(item?.preview_path?'rtmp://127.0.0.1:1935/'+item.preview_path:'');address.placeholder='Selecione uma fonte';};saved.existing.onchange=showSource;showSource();
  const nameInput=form.elements.namedItem('name');const names=document.createElement('datalist');names.id='known-source-names';for(const item of sources){const o=document.createElement('option');o.value=item.name;names.append(o);}nameInput.after(names);nameInput.setAttribute('list',names.id);nameInput.addEventListener('change',()=>{const matches=sources.filter(item=>item.name.toLowerCase()===nameInput.value.trim().toLowerCase());if(matches.length===1){saved.existing.value=matches[0].id;showSource();if(!Array.from(form.recent.options).some(o=>o.value===matches[0].id)){form.recent.add(new Option(matches[0].name,matches[0].id));}form.recent.value=matches[0].id;form.recent.onchange();}});
- form.recent.onchange=()=>{const item=sources.find(s=>s.id===form.recent.value);form.url.disabled=!!item;if(item)form.protocol.value=item.protocol;};
+ form.recent.onchange=()=>{const item=sources.find(s=>s.id===form.recent.value);form.url.readOnly=!!item;form.url.type=item?'text':'password';form.url.value=item?(item.display_url||'Endereço protegido'):'';if(item)form.protocol.value=item.protocol;};
  $('clear-recent').onclick=()=>{ids.length=0;localStorage.removeItem('recent-source-ids');form.recent.length=1;form.recent.onchange();};
  saved.onsubmit=form.onsubmit=async e=>{
   e.preventDefault();const button=e.submitter;button.disabled=true;
@@ -304,6 +308,7 @@ window.renderLocalSignalCards = function () {
    viewport.after(meters);
   }
   viewport.classList.remove('with-audio');
+  const audioRail=card.querySelector('.audio-rail');if(audioRail)audioRail.hidden=monitorAudio[slot]===false;
   const showPreview = visible && currentPage === page && online && compatible && previewAvailable === true;
   viewport.firstElementChild.textContent = !compatible ? 'Monitor de vídeo não configurado' : previewAvailable === false ? 'Servidor WebRTC inacessível' : 'Conectando ao monitor de vídeo…';
   viewport.firstElementChild.hidden = showPreview;
@@ -387,6 +392,24 @@ function updateInsight(panel, markup) {
 }
 let attentionPage=0;
 window.changeAttention=delta=>{attentionPage=(attentionPage+delta+4)%4;renderDashboardInsights();};
+let overviewTab='';
+window.toggleOverview=tab=>{overviewTab=overviewTab===tab?'':tab;renderOverview();};
+window.closeOverview=()=>{overviewTab='';renderOverview();};
+function renderOverview(){
+ const panel=$('overview-detail'),rows=$('overview-rows'),disk=$('disk-dashboard');if(!panel)return;
+ panel.hidden=!overviewTab;disk.hidden=overviewTab!=='overview-storage';rows.hidden=overviewTab==='overview-storage';
+ for(const button of document.querySelectorAll('.overview-summary .stat'))button.setAttribute('aria-expanded',String(button.classList.contains(overviewTab||'none')));
+ if(!overviewTab)return;
+ $('overview-detail-title').textContent=({'overview-sources':'Sinais vinculados','overview-recordings':'Gravando agora','overview-agenda':'Fila de gravações','overview-storage':'Armazenamento'})[overviewTab];
+ if(overviewTab==='overview-storage'){renderDisk();return;}
+ if(!online){rows.textContent='Agente local indisponível.';return;}
+ const bar=(name,detail,pct)=>'<div class="overview-chart-row"><div><strong>'+safe(name)+'</strong><small>'+safe(detail)+'</small></div><div class="overview-track"><span style="width:'+Math.max(0,Math.min(100,pct))+'%"></span></div></div>';
+ let content='';
+ if(overviewTab==='overview-sources')content=pilotSlots.filter(source).map(i=>bar(source(i).name,'Canal '+(i+1)+' · '+source(i).protocol.toUpperCase()+' · Vinculado',100)).join('');
+ if(overviewTab==='overview-recordings'){const list=ongoing(),max=Math.max(1,...list.map(r=>r.duration_seconds||0));content=list.map(r=>bar(r.source_name||r.title,'Tempo: '+duration(r.duration_seconds||0)+' · Tamanho: '+fileSize(r.file_size_bytes)+' · '+r.title,(r.duration_seconds||0)/max*100)).join('');}
+ if(overviewTab==='overview-agenda'){const list=records.filter(r=>r.status==='scheduled').sort((a,b)=>Date.parse(a.begins_at)-Date.parse(b.begins_at));const span=r=>Math.max(0,Date.parse(r.ends_at)-Date.parse(r.begins_at));const max=Math.max(1,...list.map(span));content=list.map(r=>bar(r.program,r.source_name+' · '+new Date(r.begins_at).toLocaleString('pt-BR')+' · '+duration(Math.floor(span(r)/1000)),span(r)/max*100)).join('');}
+ updateInsight(rows,content||'<p>Nenhum item nesta categoria.</p>');
+}
 function renderDisk(){
  const target=$('disk-dashboard'); if(!target)return;
  const total=health.disk_total_bytes,used=health.disk_used_bytes,rec=health.recording_bytes,free=health.disk_free_bytes;
@@ -398,7 +421,7 @@ function renderDisk(){
 function renderDashboardInsights() {
  const attention = $('dashboard-attention');
  const queue = $('dashboard-queue');
- renderDisk();
+ renderOverview();
  $('attention-page').textContent=(attentionPage+1)+' / 4';
  if (!online) {
   for (const panel of [attention, queue]) updateInsight(panel, '<p class="insight-empty">Aguardando o agente local.</p>');
@@ -411,13 +434,15 @@ function renderDashboardInsights() {
   else if (channelAlert[slot]) issues.push(`<button class="attention-action" onclick="view('recordings')">Canal ${slot + 1} · falha na última gravação <span>Ver histórico ›</span></button>`);
  }
  const todayRecords=history.filter(r=>localDate(new Date(r.started_at))===localDate(new Date()));
+ const completed=todayRecords.filter(r=>r.status==='completed');
+ const metrics=items=>'<div class="attention-metrics">'+items.map(([name,value])=>'<p>'+safe(name)+' <b>'+safe(String(value))+'</b></p>').join('')+'</div>';
  const pages=[
  issues.join('') || '<p class="attention-clear">Nenhuma pendência detectada.</p>',
- records.filter(r=>r.status==='scheduled').sort((a,b)=>Date.parse(a.begins_at)-Date.parse(b.begins_at)).slice(0,3).map(r=>'<button class="attention-action" onclick="view(\'list\')">'+safe(r.program)+'<span>'+safe(new Date(r.begins_at).toLocaleString('pt-BR'))+'</span></button>').join('')||'<p>Nenhuma gravação programada.</p>',
- '<div class="attention-metrics"><p>Agente local <b>Conectado</b></p><p>FFmpeg <b>'+(health.ffmpeg?'Disponível':'Indisponível')+'</b></p><p>MediaMTX / WebRTC <b>'+(previewAvailable===true?'HTTP acessível':previewAvailable===false?'Inacessível':'Verificando')+'</b></p></div>',
- '<div class="attention-metrics"><p>Concluídas hoje <b>'+todayRecords.filter(r=>r.status==='completed').length+'</b></p><p>Falhas hoje <b>'+todayRecords.filter(r=>['failed','interrupted'].includes(r.status)).length+'</b></p><p>Em gravação <b>'+ongoing().length+'</b></p></div>'
+ metrics([['Concluídas hoje',completed.length],['Falhas hoje',todayRecords.filter(r=>['failed','interrupted'].includes(r.status)).length],['Em gravação',ongoing().length],['Tempo concluído',duration(completed.reduce((n,r)=>n+(r.duration_seconds||0),0))],['Volume concluído',fileSize(completed.reduce((n,r)=>n+(r.file_size_bytes||0),0))],['Agendamentos de hoje',records.filter(r=>r.date===localDate(new Date())).length]]),
+ metrics(pilotSlots.map(i=>['Canal '+(i+1),source(i)?.name||'Sem fonte']).concat([['Fontes cadastradas',sources.length],['Canais vinculados',pilotSlots.filter(source).length]])),
+ metrics([['Arquivos no histórico',history.filter(r=>r.file_size_bytes>0).length],['Último arquivo',history.find(r=>r.status==='completed')?.file_name||'—'],['Última falha',history.find(r=>['failed','interrupted'].includes(r.status))?.source_name||'—']])
  ];
- updateInsight(attention,'<h3 class="attention-subtitle">'+['Alertas e pendências','Próximas ações','Saúde do sistema','Resumo de hoje'][attentionPage]+'</h3>'+pages[attentionPage]);
+ updateInsight(attention,'<h3 class="attention-subtitle">'+['Alertas e pendências','Resumo de hoje','Mapa de fontes','Arquivos e ocorrências'][attentionPage]+'</h3>'+pages[attentionPage]);
 
  const scheduled = records.map((job,index) => ({job,index}))
   .filter(({job}) => job.status === 'scheduled')
