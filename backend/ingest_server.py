@@ -527,12 +527,23 @@ class Engine:
 
     def health(self):
         try:
-            free = shutil.disk_usage(MEDIA_DIR).free
+            disk = shutil.disk_usage(MEDIA_DIR)
+            free, total, used = disk.free, disk.total, disk.used
         except OSError:
-            free = None
+            free = total = used = None
+        recorded = 0
+        try:
+            for item in MEDIA_DIR.rglob("*"):
+                if item.is_file() and not item.is_symlink():
+                    try:
+                        recorded += item.stat().st_size
+                    except OSError:
+                        continue
+        except OSError:
+            recorded = None
         return {"service":"online","ffmpeg":ffmpeg_available(),
                 "active":len(self.active),"max_simultaneous":MAX_SIMULTANEOUS,
-                "disk_free_bytes":free,"data_folder":str(DATA_DIR)}
+                "disk_free_bytes":free,"disk_total_bytes":total,"disk_used_bytes":used,"recording_bytes":recorded,"data_folder":str(DATA_DIR)}
 
 
 class Handler(SimpleHTTPRequestHandler):
