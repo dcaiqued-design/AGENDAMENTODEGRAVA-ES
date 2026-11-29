@@ -97,9 +97,14 @@ channelDetails=i=>{
  const options=list=>list.map(s=>`<option value="${safe(s.id)}">${safe(s.name)} · ${safe(s.protocol.toUpperCase())}</option>`).join('');
  const ids=JSON.parse(localStorage.getItem('recent-source-ids')||'[]');
  const recent=ids.map(id=>sources.find(s=>s.id===id)).filter(Boolean);
- openModal('Fonte do canal '+(i+1),`<form id="bind-form"><label>Fonte cadastrada<select name="existing"><option value="">Escolha uma fonte</option>${options(sources)}</select></label><button class="btn primary">Usar fonte cadastrada</button></form><details ${sources.length?'':'open'}><summary>Cadastrar nova fonte</summary><form id="new-source"><label>Nome<input name="name" required maxlength="100"></label><label>Protocolo<select name="protocol"><option>rtmp</option><option>rtmps</option><option>srt</option></select></label><label>Endereços recentes<select name="recent"><option value="">Digitar URL</option>${options(recent)}</select></label><button type="button" class="btn small" id="clear-recent">Limpar histórico</button><label>URL<input name="url" type="password" autocomplete="off" required></label><button class="btn primary">Cadastrar e usar</button></form></details><p id="bind-error" role="alert"></p>`,true);
+ openModal('Configurações · Canal '+(i+1),`<form id="bind-form"><label>Fonte cadastrada<select name="existing"><option value="">Escolha uma fonte</option>${options(sources)}</select></label><button class="btn primary">Usar fonte cadastrada</button></form><details ${sources.length?'':'open'}><summary>Cadastrar nova fonte</summary><form id="new-source"><label>Nome<input name="name" required maxlength="100"></label><label>Protocolo<select name="protocol"><option>rtmp</option><option>rtmps</option><option>srt</option></select></label><label>Endereços recentes<select name="recent"><option value="">Digitar URL</option>${options(recent)}</select></label><button type="button" class="btn small" id="clear-recent">Limpar histórico</button><label>URL<input name="url" type="password" autocomplete="off" required></label><button class="btn primary">Cadastrar e usar</button></form></details><p id="bind-error" role="alert"></p>`,true);
  const saved=$('bind-form'),form=$('new-source');
+ const technical=document.createElement('div');technical.className='channel-settings-sections';
+ technical.innerHTML='<details><summary>Áudio</summary><p>Medição de pico CH 1 / CH 2 em dBFS. Disponível para fontes locais compatíveis.</p></details><details><summary>Vídeo e visualização</summary><p>Preview WebRTC em 16:9. Resolução e FPS seguem a origem. Ajustes de codificação ainda não integrados.</p></details><details><summary>Recepção</summary><p>Selecione a fonte e o protocolo nos campos acima. RTMP, RTMPS e SRT são aceitos pelo agente.</p></details><details><summary>Transmissão</summary><p>Saída de retransmissão ainda não implementada.</p></details><details><summary>Gravação</summary><p>Captura MP4 pelo FFmpeg. Confira o arquivo finalizado no histórico.</p></details>';
+ form.closest('details').after(technical);
  saved.existing.value=source(i)?.id||'';
+ const info=document.createElement('p');info.className='source-info';saved.existing.after(info); const showSource=()=>{const item=sources.find(s=>s.id===saved.existing.value);info.textContent=item?item.protocol.toUpperCase()+' · '+(item.preview_path?'rtmp://127.0.0.1:1935/'+item.preview_path:'Endereço protegido no agente'):'Selecione uma fonte para recuperar os dados.';};saved.existing.onchange=showSource;showSource();
+ const nameInput=form.elements.namedItem('name');const names=document.createElement('datalist');names.id='known-source-names';for(const item of sources){const o=document.createElement('option');o.value=item.name;names.append(o);}nameInput.after(names);nameInput.setAttribute('list',names.id);nameInput.addEventListener('change',()=>{const matches=sources.filter(item=>item.name.toLowerCase()===nameInput.value.trim().toLowerCase());if(matches.length===1){saved.existing.value=matches[0].id;showSource();if(!Array.from(form.recent.options).some(o=>o.value===matches[0].id)){form.recent.add(new Option(matches[0].name,matches[0].id));}form.recent.value=matches[0].id;form.recent.onchange();}});
  form.recent.onchange=()=>{const item=sources.find(s=>s.id===form.recent.value);form.url.disabled=!!item;if(item)form.protocol.value=item.protocol;};
  $('clear-recent').onclick=()=>{ids.length=0;localStorage.removeItem('recent-source-ids');form.recent.length=1;form.recent.onchange();};
  saved.onsubmit=form.onsubmit=async e=>{
@@ -290,16 +295,15 @@ window.renderLocalSignalCards = function () {
   const visible=page==='signals'||page==='operation'||pilotSlots.includes(slot)&&(filter==='all'||filter==='rec'&&recording[slot]||filter==='idle'&&!recording[slot]||filter==='alert'&&channelAlert[slot]);
   card.style.display=visible?'':'none';
   const compatible = ['live/test', 'live/teste', 'live/stream'].includes(path);
-  const rail = viewport.querySelector('.audio-rail');
-  if (!compatible) rail?.remove();
-  if (compatible && !rail) {
+  const rail = card.querySelector('.audio-rail');
+  if (!rail) {
    const meters = document.createElement('div');
    meters.className = 'audio-rail';
    meters.dataset.slot = slot;
    meters.innerHTML = '<small>dBFS</small>' + ['1','2'].map(number=>`<div><span>CH ${number}</span><meter min="-60" max="0" low="-24" high="-6" optimum="-12" value="-60" aria-label="Pico de áudio do canal ${number}"></meter><span>—</span></div>`).join('');
-   viewport.append(meters);
+   viewport.after(meters);
   }
-  viewport.classList.toggle('with-audio', compatible);
+  viewport.classList.remove('with-audio');
   const showPreview = visible && currentPage === page && online && compatible && previewAvailable === true;
   viewport.firstElementChild.textContent = !compatible ? 'Monitor de vídeo não configurado' : previewAvailable === false ? 'Servidor WebRTC inacessível' : 'Conectando ao monitor de vídeo…';
   viewport.firstElementChild.hidden = showPreview;
@@ -381,9 +385,21 @@ function updateInsight(panel, markup) {
  insightMarkup.set(panel, markup);
  panel.innerHTML = markup;
 }
+let attentionPage=0;
+window.changeAttention=delta=>{attentionPage=(attentionPage+delta+4)%4;renderDashboardInsights();};
+function renderDisk(){
+ const target=$('disk-dashboard'); if(!target)return;
+ const total=health.disk_total_bytes,used=health.disk_used_bytes,rec=health.recording_bytes,free=health.disk_free_bytes;
+ const known=online&&Number.isFinite(total)&&total>0;
+ const pct=n=>known&&Number.isFinite(n)?Math.min(100,Math.max(0,n/total*100)):0;
+ const gb=n=>known&&Number.isFinite(n)?(n/1024**3).toFixed(1)+' GB':'—';
+ target.innerHTML='<div class="disk-rings" role="img" aria-label="Ocupação do volume de gravação"><div style="--p:'+pct(used)+'%;--ring:#67c5ff"><div style="--p:'+pct(rec)+'%;--ring:#b9a6ff"><div style="--p:'+pct(free)+'%;--ring:#91e6cf"><strong>'+gb(free)+'</strong><small>Livre</small></div></div></div></div><div class="disk-legend"><strong>Volume de gravação</strong>'+[['Capacidade total',total],['Ocupado no disco',used],['Pasta de gravações',rec],['Disponível',free]].map(([name,value])=>'<div><span>'+name+'</span><b>'+gb(value)+'</b></div>').join('')+'</div>';
+}
 function renderDashboardInsights() {
  const attention = $('dashboard-attention');
  const queue = $('dashboard-queue');
+ renderDisk();
+ $('attention-page').textContent=(attentionPage+1)+' / 4';
  if (!online) {
   for (const panel of [attention, queue]) updateInsight(panel, '<p class="insight-empty">Aguardando o agente local.</p>');
   return;
@@ -394,7 +410,14 @@ function renderDashboardInsights() {
   if (!source(slot)) issues.push(`<button class="attention-action" onclick="view('signals');channelDetails(${slot})">Canal ${slot + 1} sem fonte <span>Vincular ›</span></button>`);
   else if (channelAlert[slot]) issues.push(`<button class="attention-action" onclick="view('recordings')">Canal ${slot + 1} · falha na última gravação <span>Ver histórico ›</span></button>`);
  }
- updateInsight(attention, issues.join('') || '<p class="attention-clear">Nenhuma pendência detectada.</p>');
+ const todayRecords=history.filter(r=>localDate(new Date(r.started_at))===localDate(new Date()));
+ const pages=[
+ issues.join('') || '<p class="attention-clear">Nenhuma pendência detectada.</p>',
+ records.filter(r=>r.status==='scheduled').sort((a,b)=>Date.parse(a.begins_at)-Date.parse(b.begins_at)).slice(0,3).map(r=>'<button class="attention-action" onclick="view(\'list\')">'+safe(r.program)+'<span>'+safe(new Date(r.begins_at).toLocaleString('pt-BR'))+'</span></button>').join('')||'<p>Nenhuma gravação programada.</p>',
+ '<div class="attention-metrics"><p>Agente local <b>Conectado</b></p><p>FFmpeg <b>'+(health.ffmpeg?'Disponível':'Indisponível')+'</b></p><p>MediaMTX / WebRTC <b>'+(previewAvailable===true?'HTTP acessível':previewAvailable===false?'Inacessível':'Verificando')+'</b></p></div>',
+ '<div class="attention-metrics"><p>Concluídas hoje <b>'+todayRecords.filter(r=>r.status==='completed').length+'</b></p><p>Falhas hoje <b>'+todayRecords.filter(r=>['failed','interrupted'].includes(r.status)).length+'</b></p><p>Em gravação <b>'+ongoing().length+'</b></p></div>'
+ ];
+ updateInsight(attention,'<h3 class="attention-subtitle">'+['Alertas e pendências','Próximas ações','Saúde do sistema','Resumo de hoje'][attentionPage]+'</h3>'+pages[attentionPage]);
 
  const scheduled = records.map((job,index) => ({job,index}))
   .filter(({job}) => job.status === 'scheduled')
