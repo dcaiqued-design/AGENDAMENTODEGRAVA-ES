@@ -7,7 +7,8 @@ records=[];recording=[false,false,false,false];
 const label={scheduled:'Agendada',running:'Em gravação',completed:'Concluída',failed:'Falha',interrupted:'Interrompida',missed:'Perdida',canceled:'Cancelada',recording:'Processo de gravação ativo'};
 const safe=escapeHTML;
 const source=i=>pilotSlots.includes(i)?sources.find(s=>s.id===bindings.find(b=>b.slot===i)?.source_id):undefined;
-const active=i=>history.find(r=>r.source_id===source(i)?.id&&r.status==='recording');
+const ongoing=()=>history.filter(r=>r.status==='recording');
+const active=i=>ongoing().find(r=>r.source_id===source(i)?.id);
 async function api(path,data){
  const r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:data===undefined?{}:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(35000)});
  if(!r.headers.get('content-type')?.includes('application/json'))throw Error('Agente local não encontrado. Inicie INICIAR_INGEST.bat.');
@@ -28,10 +29,11 @@ function status(){
  document.querySelector('.side-pill').textContent=online?'Agente local conectado · '+(health.ffmpeg?'FFmpeg disponível':'FFmpeg ausente'):'Agente local indisponível';
  document.querySelector('.mode-description').textContent=online?'Operação local · REC e STOP controlam o FFmpeg.':'Operação local · aguardando conexão com o agente.';
  const canRecord=online&&health.ffmpeg&&pilotSlots.some(i=>source(i)&&!active(i));
- const canStop=online&&pilotSlots.some(active);
+ const canStop=online&&ongoing().length>0;
  for(const button of document.querySelectorAll('[onclick="chooseRecord()"],[onclick="recordAll()"]'))button.disabled=pending||!canRecord;
  for(const button of document.querySelectorAll('[onclick="stopAll()"]'))button.disabled=pending||!canStop;
  document.querySelector('[data-filter="all"]').textContent='Todos ('+pilotSlots.length+')';
+ document.querySelector('[data-filter="alert"]').textContent='Com alerta ('+pilotSlots.filter(slot=>channelAlert[slot]).length+')';
  document.querySelector('[data-filter="idle"]').textContent='Captura inativa ('+pilotSlots.filter(slot=>!recording[slot]).length+')';
  const stats=document.querySelectorAll('.stats .stat');
  stats[0].querySelector('.stat-number').textContent=online?pilotSlots.filter(source).length:'—';
@@ -68,7 +70,7 @@ channelCard=function(i){
  <div class="channel-meter channel-telemetry">
   <div><small>Captura</small><span class="rec-state ${r&&online?'recording':''}"><span class="rec-dot"></span>${state}</span></div>
   <div><small>Tempo de sessão</small><strong class="capture-clock">${r&&online?clock(r):'—'}</strong></div>
-  <div><small>Última sessão</small><strong class="${channelAlert[i]?'capture-error':''}" title="${safe(previous?.error||'')}">${safe(result)}</strong></div>
+  <div><small>Última sessão</small><strong class="${['failed','interrupted'].includes(previous?.status)?'capture-error':''}" title="${safe(previous?.error||'')}">${safe(result)}</strong></div>
  </div><div class="channel-controls"><small>${pilot?(s?.preview_path?'Monitor WebRTC':'Monitor WebRTC não configurado'):'Canal fora do piloto'}</small>
   <div class="channel-btns">${pilot?`<button class="mini-control" data-capture="${i}" data-recording="${Boolean(r)}" ${!online||pending||!s||(!r&&!health.ffmpeg)?'disabled':''} onclick="toggleRecord(${i})" aria-label="${r?'Parar':'Gravar'} canal ${i+1}">${r?'■ STOP':'● REC'}</button>
   <button class="mini-control" onclick="channelDetails(${i})" aria-label="Configurar canal ${i+1}" ${!online?'disabled':''}>⚙</button>`:''}</div>
@@ -78,7 +80,17 @@ showNotice=()=>openModal('Integração local','O monitor WebRTC exibe as fontes 
 async function action(fn){if(!online||pending)return;pending=true;render();try{await fn();}catch(e){toast(e.message);}finally{await refresh();pending=false;render();}}
 toggleRecord=i=>action(async()=>{const s=source(i),r=active(i);if(!s)throw Error('Configure uma fonte primeiro.');const result=await api(r?'recordings/'+r.id+'/stop':'recordings/start',r?{}:{source_id:s.id,title:s.name});toast(!r?'FFmpeg iniciado.':result.status==='completed'?'Gravação finalizada.':'Gravação encerrada com falha. Confira o histórico.');});
 recordAll=()=>action(async()=>{const errors=[];for(const i of pilotSlots){const s=source(i);if(s&&!active(i)){try{await api('recordings/start',{source_id:s.id,title:s.name});}catch(e){errors.push('Canal '+(i+1)+': '+e.message);}}}toast(errors.length?errors.join(' · '):'Comandos enviados às fontes configuradas.');});
-stopAll=()=>action(async()=>{const errors=[];for(const r of pilotSlots.map(active).filter(Boolean)){try{const res=await api('recordings/'+r.id+'/stop',{});if(res.status!=='completed')errors.push('Falha ao finalizar '+r.source_name);}catch(e){errors.push(e.message);}}toast(errors.length?errors.join(' · '):'Paradas enviadas ao agente.');});
+const stopSession=id=>api('recordings/'+id+'/stop',{});
+window.stopRecording=id=>action(async()=>{
+ const result=await stopSession(id);
+ toast(result.status==='completed'?'Gravação finalizada.':'A gravação terminou com falha.');
+});
+stopAll=()=>action(async()=>{
+ const sessions=ongoing();
+ const outcomes=await Promise.allSettled(sessions.map(session=>stopSession(session.id)));
+ const failures=outcomes.filter(result=>result.status==='rejected'||result.value.status!=='completed').length;
+ toast(failures ? failures+' sessão(ões) com falha ao finalizar.' : 'Gravações finalizadas.');
+});
 chooseRecord=()=>{if(!online)return toast('Inicie o agente local.');openModal('Gravação no computador local',pilotSlots.filter(i=>source(i)&&!active(i)).map(i=>`<button class="btn" onclick="closeModal();toggleRecord(${i})">Canal ${i+1}: ${safe(source(i)?.name||'Sem fonte')}</button>`).join(''),true);};
 channelDetails=i=>{
  if(!pilotSlots.includes(i)||!online)return;
@@ -102,18 +114,23 @@ channelDetails=i=>{
  };
 };
 schedEvents=()=>records.map((r,index)=>({...r,index,demo:false}));
-renderRecords=()=>{$('records').innerHTML=records.map((r,i)=>`<tr><td>${safe(r.program)}</td><td>${safe(r.date)}</td><td>${safe(r.start)}–${safe(r.end)}</td><td>${safe(r.source_name)}</td><td>MP4</td><td>${safe(label[r.status]||r.status)}</td><td><button class="btn small" onclick="details(${i})">Detalhes</button>${r.status==='scheduled'?`<button class="btn small" onclick="removeRecord(${i})">Cancelar</button>`:''}</td></tr>`).join('')||'<tr><td colspan="7">Nenhum agendamento no agente.</td></tr>';$('stat-agenda').textContent=records.filter(r=>r.status==='scheduled').length;$('reports-count').textContent=records.length;};
-details=i=>{const r=records[i];if(r)openModal(r.program,`${r.source_name}\n${new Date(r.begins_at).toLocaleString('pt-BR')} até ${new Date(r.ends_at).toLocaleString('pt-BR')}\n${label[r.status]||r.status}\nSalvo no agente local.`);};
+renderRecords=()=>{$('records').innerHTML=records.map((r,i)=>`<tr><td>${safe(r.program)}</td><td>${safe(r.date)}</td><td>${safe(r.start)}–${safe(r.end)}${r.endDate===nextLocalDate(r.date)?' · dia seguinte':r.endDate!==r.date?' · fim em '+safe(r.endDate):''}</td><td>${safe(r.source_name)}</td><td>MP4</td><td>${safe(label[r.status]||r.status)}</td><td><button class="btn small" onclick="details(${i})">Detalhes</button>${r.status==='scheduled'?`<button class="btn small" onclick="removeRecord(${i})">Cancelar</button>`:''}</td></tr>`).join('')||'<tr><td colspan="7">Nenhum agendamento no agente.</td></tr>';$('stat-agenda').textContent=records.filter(r=>r.status==='scheduled').length;$('reports-count').textContent=records.length;};
+details=i=>{const r=records[i];if(r)openModal(r.program,`${r.source_name}\n${new Date(r.begins_at).toLocaleString('pt-BR')} até ${new Date(r.ends_at).toLocaleString('pt-BR')}${r.endDate===nextLocalDate(r.date)?' (dia seguinte)':''}\n${label[r.status]||r.status}\nSalvo no agente local.`);};
 removeRecord=i=>action(async()=>{const r=records[i];if(r&&confirm('Cancelar '+r.program+'?')){await api('jobs/'+r.id+'/cancel',{});toast('Agendamento cancelado.');}});
 const table=(columns,rows,empty)=>`<div class="table-wrap"><table class="data-table">
  <thead><tr>${columns.map(name=>`<th scope="col">${name}</th>`).join('')}</tr></thead>
  <tbody>${rows||`<tr><td colspan="${columns.length}">${empty}</td></tr>`}</tbody></table></div>`;
 const download=r=>r.downloadable?`<a class="btn small" href="/api/recordings/${encodeURIComponent(r.id)}/file" download>Baixar MP4</a>`:'—';
+const nextLocalDate=date=>{
+ const next=new Date(date+'T12:00:00');
+ next.setDate(next.getDate()+1);
+ return localDate(next);
+};
 const recordingRow=r=>`<tr><td><b>${safe(r.title)}</b><small>${safe(r.source_name)}</small></td>
  <td>${safe(new Date(r.started_at).toLocaleString('pt-BR'))}</td><td>${clock(r)}</td>
- <td>${safe(label[r.status]||r.status)}<small>${safe(r.error||'')}</small></td><td>${download(r)}</td></tr>`;
+ <td>${safe(label[r.status]||r.status)}<small>${safe(r.error||r.media_warning||'')}</small></td><td>${r.status==='recording'?`<button class="btn small" ${pending?'disabled':''} onclick="stopRecording('${safe(r.id)}')">Parar</button>`:download(r)}</td></tr>`;
 renderRecent=()=>{
- const headers=['Gravação','Início','Tempo decorrido','Estado','Arquivo'];
+ const headers=['Gravação','Início','Tempo decorrido','Estado','Ações'];
  const empty=online?'Nenhuma gravação no agente.':'Agente local indisponível.';
  const running=history.filter(r=>r.status==='recording'),finished=history.filter(r=>r.status!=='recording');
  $('all-recordings').innerHTML=(running.length?'<h3>Gravando agora</h3>'+table(headers,running.map(recordingRow).join(''),empty):'')+'<h3>Sessões encerradas</h3>'+table(headers,finished.map(recordingRow).join(''),empty);
@@ -122,7 +139,11 @@ renderRecent=()=>{
   <td>${safe(label[r.status]||r.status)}</td><td>${download(r)}</td></tr>`).join('');
  $('page-files').querySelector('article').innerHTML=table(['Arquivo','Tamanho','Estado','Download'],files,online?'Nenhum arquivo encontrado na pasta de gravações.':empty);
 };
-window.submitLocalSchedule=()=>action(async()=>{const i=Number($('input-device').value.match(/[1-4]/)?.[0])-1,s=source(i);if(!s)throw Error('Configure a fonte desse canal pelo botão ⚙.');const start=new Date($('date').value+'T'+$('start').value),end=new Date($('date').value+'T'+$('end').value);if(!Number.isFinite(+start)||!Number.isFinite(+end)||end<=start)throw Error('Confira a data e os horários.');await api('jobs',{program:$('program').value,source_id:s.id,calendar_event_id:selectedEvent||null,begins_at:start.toISOString(),ends_at:end.toISOString(),pre_seconds:Number($('pre').value)*60,post_seconds:Number($('post').value)*60});selectedEvent='';selectedDate=$('date').value;view('list');toast('Agendamento salvo no agente. Mantenha o computador e o serviço ligados.');});
+const endDateField=document.createElement('div');
+endDateField.className='field quarter';
+endDateField.innerHTML='<label for="record-end-date">Data de término</label><input id="record-end-date" type="date"><small>Se ficar em branco, vale a data de início.</small>';
+$('end').closest('.field').after(endDateField);
+window.submitLocalSchedule=()=>action(async()=>{const i=Number($('input-device').value.match(/[1-4]/)?.[0])-1,s=source(i);if(!s)throw Error('Configure a fonte desse canal pelo botão ⚙.');const start=new Date($('date').value+'T'+$('start').value),end=new Date(($('record-end-date').value||$('date').value)+'T'+$('end').value);if(!Number.isFinite(+start)||!Number.isFinite(+end)||end<=start)throw Error('Confira a data e os horários.');await api('jobs',{program:$('program').value,source_id:s.id,calendar_event_id:selectedEvent||null,begins_at:start.toISOString(),ends_at:end.toISOString(),pre_seconds:Number($('pre').value)*60,post_seconds:Number($('post').value)*60});selectedEvent='';$('record-end-date').value='';selectedDate=$('date').value;view('list');toast('Agendamento salvo no agente. Mantenha o computador e o serviço ligados.');});
 // Opções futuras podem ser exploradas, sem promessa de execução pelo agente.
 const fixed={repeat:'Não repetir',codec:'Copiar sem reencodar',format:'MP4',resolution:'Igual à origem',fps:'Igual à origem',bitrate:'Automático',audio:'AAC estéreo',channels:'Estéreo 2.0',profile:'Padrão Ingest',backup:'Nenhuma',split:'Não dividir',secondary:'Desativada',retention:'Manter até exclusão manual',notify:'Desativadas'};
 for(const [id,value] of Object.entries(fixed)){const node=$(id);node.value=value;node.title='Em desenvolvimento: esta escolha não será aplicada pelo agente.';const note=document.createElement('small');node.disabled=true;note.textContent='Em desenvolvimento · não aplicado';node.parentElement.append(note);}
@@ -182,6 +203,7 @@ function refresh(){
   }catch(e){
    if(online||firstRead){
     online=false;
+    audioLevels={};
     health={};sources=[];bindings=[];history=[];records=[];
     recording=NAMES.map(()=>false);channelAlert=NAMES.map(()=>false);
     render();
@@ -192,12 +214,34 @@ function refresh(){
 }
 const signalGrid = $('signals-channels');
 signalGrid.closest('.card').querySelector('.badge').remove();
+$('operation-channels').closest('.card').querySelector('.badge')?.remove();
 const signalCards = [];
 const dashboardCards = [];
+const operationCards = [];
+const monitorPages = ['dashboard','operation','signals'];
+let audioLevels = {};
+let audioPending = false;
+function updateAudioRails() {
+ for (const rail of document.querySelectorAll('.audio-rail')) {
+  const levels = audioLevels[source(Number(rail.dataset.slot))?.id] || [];
+  rail.querySelectorAll('meter').forEach((meter,index)=>{
+   const level = levels[index];
+   meter.value = Number.isFinite(level) ? level : -60;
+   meter.nextElementSibling.textContent = Number.isFinite(level) ? (level <= -60 ? '≤−60' : level.toFixed(0)) : '—';
+  });
+ }
+}
+async function refreshAudio() {
+ if (audioPending || !online || !monitorPages.includes(currentPage) || !pilotSlots.some(slot=>source(slot)?.preview_path)) return;
+ audioPending = true;
+ try { audioLevels = await api('audio-levels'); }
+ catch (_) { audioLevels = {}; }
+ finally { audioPending = false; updateAudioRails(); }
+}
 let previewAvailable;
 let previewCheckPending = false;
 async function checkPreviewService() {
- if (previewCheckPending || !online || !['dashboard','signals'].includes(currentPage) || !pilotSlots.some(slot=>source(slot)?.preview_path)) return;
+ if (previewCheckPending || !online || !monitorPages.includes(currentPage) || !pilotSlots.some(slot=>source(slot)?.preview_path)) return;
  previewCheckPending = true;
  let available = false;
  try {
@@ -213,11 +257,15 @@ async function checkPreviewService() {
  }
 }
 $('dashboard-channels').classList.add('pilot-monitor');
-$('dashboard-channels').replaceChildren();
+const emptyDashboardChannels = document.createElement('p');
+emptyDashboardChannels.className = 'empty';
+emptyDashboardChannels.textContent = 'Nenhum canal corresponde ao filtro.';
+$('dashboard-channels').replaceChildren(emptyDashboardChannels);
 signalGrid.replaceChildren();
+$('operation-channels').replaceChildren();
 
 window.renderLocalSignalCards = function () {
- for(const [grid,cards,page] of [[signalGrid,signalCards,'signals'],[$('dashboard-channels'),dashboardCards,'dashboard']]){
+ for(const [grid,cards,page] of [[signalGrid,signalCards,'signals'],[$('dashboard-channels'),dashboardCards,'dashboard'],[$('operation-channels'),operationCards,'operation']]){
  for (const [slot] of NAMES.entries()) {
   const template = document.createElement('template');
   template.innerHTML = channelCard(slot);
@@ -239,11 +287,22 @@ window.renderLocalSignalCards = function () {
   const path = signal?.preview_path;
   const viewport = card.querySelector('.channel-viewport');
   const player = viewport.querySelector('.channel-preview');
-  const visible=page==='signals'||pilotSlots.includes(slot)&&(filter==='all'||filter==='rec'&&recording[slot]||filter==='idle'&&!recording[slot]||filter==='alert'&&channelAlert[slot]);
+  const visible=page==='signals'||page==='operation'||pilotSlots.includes(slot)&&(filter==='all'||filter==='rec'&&recording[slot]||filter==='idle'&&!recording[slot]||filter==='alert'&&channelAlert[slot]);
   card.style.display=visible?'':'none';
   const compatible = ['live/test', 'live/teste', 'live/stream'].includes(path);
+  const rail = viewport.querySelector('.audio-rail');
+  if (!compatible) rail?.remove();
+  if (compatible && !rail) {
+   const meters = document.createElement('div');
+   meters.className = 'audio-rail';
+   meters.dataset.slot = slot;
+   meters.innerHTML = '<small>dBFS</small>' + ['1','2'].map(number=>`<div><span>CH ${number}</span><meter min="-60" max="0" low="-24" high="-6" optimum="-12" value="-60" aria-label="Pico de áudio do canal ${number}"></meter><span>—</span></div>`).join('');
+   viewport.append(meters);
+  }
+  viewport.classList.toggle('with-audio', compatible);
   const showPreview = visible && currentPage === page && online && compatible && previewAvailable === true;
   viewport.firstElementChild.textContent = !compatible ? 'Monitor de vídeo não configurado' : previewAvailable === false ? 'Servidor WebRTC inacessível' : 'Conectando ao monitor de vídeo…';
+  viewport.firstElementChild.hidden = showPreview;
   if (!showPreview || (player && player.dataset.path !== path)) player?.remove();
   card.classList.toggle('has-preview', showPreview);
   if (!showPreview) continue;
@@ -296,9 +355,9 @@ function fillReservation(event){
  selectedEvent='';
  if(!event)return;
  const a=new Date(event.start.dateTime),b=new Date(event.end.dateTime);
- if(localDate(a)!==localDate(b)){message.textContent='A agenda de gravação aceita início e fim no mesmo dia.';return;}
+ if (!event.start.dateTime || !event.end.dateTime) {message.textContent='Selecione uma reserva com horário de início e fim.';return;}
  selectedEvent=event.id;
- $('program').value=event.summary||'Reserva do estúdio';$('date').value=localDate(a);$('start').value=a.toTimeString().slice(0,5);$('end').value=b.toTimeString().slice(0,5);
+ $('program').value=event.summary||'Reserva do estúdio';$('date').value=localDate(a);$('start').value=a.toTimeString().slice(0,5);$('end').value=b.toTimeString().slice(0,5);$('record-end-date').value=localDate(b)===localDate(a)?'':localDate(b);
  message.textContent='Reserva selecionada. Confira o canal e confirme no formulário de gravação.';$('input-device').focus();
 }
 picker.onchange=()=>fillReservation(events.find(v=>v.id===picker.value));
@@ -355,8 +414,10 @@ const oldRender=render;render=()=>{
  const button=document.activeElement;
  const key=button?.dataset.capture;
  const page=button?.closest('.page');
- oldRender();status();renderDashboardInsights();updateClocks();void checkPreviewService();
+ oldRender();status();
+ emptyDashboardChannels.hidden = dashboardCards.some(card=>card.style.display!=='none');
+ renderDashboardInsights();updateClocks();updateAudioRails();void checkPreviewService();
  if(key!==undefined)page?.querySelector('[data-capture="'+key+'"]')?.focus({preventScroll:true});
 };
-render();refresh();setInterval(refresh,2500);setInterval(checkPreviewService,5000);setInterval(updateClocks,1000);
+render();refresh();setInterval(refresh,2500);setInterval(checkPreviewService,5000);setInterval(refreshAudio,1000);setInterval(updateClocks,1000);
 })();

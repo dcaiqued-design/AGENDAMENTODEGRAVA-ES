@@ -29,6 +29,12 @@ FFMPEG = os.environ.get("INGEST_FFMPEG", "ffmpeg")
 PORT = int(os.environ.get("INGEST_PORT", "8765"))
 MAX_SIMULTANEOUS = 4
 MIN_MEDIA_BYTES = 1024
+PREVIEW_PATHS = ("live/test", "live/teste", "live/stream")
+AUDIO_FILTER = (
+    "asetnsamples=n=4800:p=0,"
+    "astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,"
+    "ametadata=print:file=-:direct=1"
+)
 
 
 def now():
@@ -61,6 +67,93 @@ def ffmpeg_available():
     return bool(shutil.which(FFMPEG) or (Path(FFMPEG).is_file()))
 
 
+def inspect_media(path):
+    executable = shutil.which(FFMPEG) or FFMPEG
+    sibling = Path(executable).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
+    ffprobe = os.environ.get("INGEST_FFPROBE") or (str(sibling) if sibling.is_file() else "ffprobe")
+    try:
+        result = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "stream=codec_type", "-of", "json", str(path)],
+            capture_output=True, timeout=5, check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        tracks = {stream.get("codec_type") for stream in json.loads(result.stdout)["streams"]}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        return "Não foi possível verificar as faixas do MP4."
+    if "video" not in tracks:
+        return "Arquivo sem faixa de vídeo."
+    if "audio" not in tracks:
+        return "Arquivo sem faixa de áudio."
+    return None
+
+
+class AudioMonitor:
+    """Measures the first audio track on the local RTMP relay, independently of REC."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.watcher_at = 0
+        self.readers = {}
+
+    def sample(self, paths):
+        with self.lock:
+            self.watcher_at = time.monotonic()
+            for path in self.readers.keys() - paths:
+                self._remove(path)
+            for path in paths:
+                reader = self.readers.get(path)
+                if reader and reader["process"].poll() is None:
+                    continue
+                if reader and self.watcher_at - reader["started"] < 4:
+                    continue
+                try:
+                    proc = subprocess.Popen(
+                        [FFMPEG, "-nostdin", "-v", "error", "-rw_timeout", "3000000",
+                         "-i", f"rtmp://127.0.0.1:1935/{path}", "-map", "0:a:0", "-vn",
+                         "-af", AUDIO_FILTER, "-f", "null", "-"],
+                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                except OSError:
+                    continue
+                reader = {"process": proc, "started": self.watcher_at, "updated": 0, "levels": []}
+                self.readers[path] = reader
+                threading.Thread(target=self._read, args=(reader,), daemon=True).start()
+            return {
+                path: reader["levels"] for path, reader in self.readers.items()
+                if self.watcher_at - reader["updated"] < 2 and reader["process"].poll() is None
+            }
+
+    def _read(self, reader):
+        proc = reader["process"]
+        frame = []
+        with proc.stdout:
+            for line in proc.stdout:
+                if line.startswith("frame:"):
+                    if frame:
+                        with self.lock:
+                            reader["levels"] = frame
+                            reader["updated"] = time.monotonic()
+                    frame = []
+                else:
+                    match = re.fullmatch(r"lavfi\.astats\.([12])\.Peak_level=(-inf|-?\d+(?:\.\d+)?)\s*", line)
+                    if match:
+                        frame.append(max(-60, min(0, float(match[2]))))
+        proc.wait()
+
+    def _remove(self, path):
+        proc = self.readers.pop(path)["process"]
+        if proc.poll() is None:
+            proc.kill()
+
+    def close(self, idle_only=False):
+        with self.lock:
+            if idle_only and time.monotonic() - self.watcher_at < 10:
+                return
+            for path in list(self.readers):
+                self._remove(path)
+
+
 @contextmanager
 def connection():
     db = sqlite3.connect(str(DB_FILE), timeout=10)
@@ -84,6 +177,7 @@ class Engine:
         self.lock = threading.RLock()
         self.active = {}
         self.spawn = spawn
+        self.audio_monitor = AudioMonitor()
         with connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
@@ -114,6 +208,8 @@ class Engine:
             """)
             if "calendar_event_id" not in [r[1] for r in db.execute("PRAGMA table_info(jobs)")]:
                 db.execute("ALTER TABLE jobs ADD COLUMN calendar_event_id TEXT")
+            if "media_warning" not in [r[1] for r in db.execute("PRAGMA table_info(recordings)")]:
+                db.execute("ALTER TABLE recordings ADD COLUMN media_warning TEXT")
             # O processo não pode ser recuperado automaticamente depois de reiniciar o agente.
             db.execute("UPDATE recordings SET status='interrupted', ended_at=?, error='Agente reiniciado durante a gravação.' WHERE status='recording'", (stamp(),))
             db.execute("UPDATE jobs SET status='interrupted' WHERE status='running'")
@@ -147,7 +243,7 @@ class Engine:
                 source = dict(row)
                 address = source.pop("url")
                 # Only the public paths of the local MediaMTX pilot are browser-visible.
-                for path in ("live/test", "live/teste", "live/stream"):
+                for path in PREVIEW_PATHS:
                     if address == f"rtmp://127.0.0.1:1935/{path}":
                         source["preview_path"] = path
                         break
@@ -274,6 +370,15 @@ class Engine:
             ).fetchone()
         return self._media_path(row["file_path"]) if row else None
 
+    def audio_levels(self):
+        sources = {source["id"]: source for source in self.sources()}
+        channels = {
+            binding["source_id"]: sources.get(binding["source_id"], {}).get("preview_path")
+            for binding in self.channel_map() if binding["slot"] < 2
+        }
+        levels = self.audio_monitor.sample({path for path in channels.values() if path})
+        return {source_id: levels[path] for source_id, path in channels.items() if path in levels}
+
     def dashboard(self):
         with self.lock:
             return {"health": self.health(), "channels": self.channel_map(),
@@ -333,8 +438,9 @@ class Engine:
             path = Path(rec["file_path"])
             if status == "completed" and (not path.is_file() or path.stat().st_size < MIN_MEDIA_BYTES):
                 status, error = "failed", "Arquivo de saída ausente ou muito pequeno."
-            db.execute("UPDATE recordings SET status=?, ended_at=?, error=? WHERE id=?",
-                       (status,stamp(),error,rid))
+            warning = inspect_media(path) if status == "completed" else None
+            db.execute("UPDATE recordings SET status=?, ended_at=?, error=?, media_warning=? WHERE id=?",
+                       (status,stamp(),error,warning,rid))
             if rec["job_id"]:
                 job_status = "completed" if status == "completed" else ("interrupted" if status == "interrupted" else "failed")
                 db.execute("UPDATE jobs SET status=? WHERE id=? AND status='running'",
@@ -374,6 +480,7 @@ class Engine:
             return self._stop_locked(str(rid))
 
     def tick(self):
+        self.audio_monitor.close(idle_only=True)
         with self.lock:
             # Reconhece FFmpeg encerrado sem comando de parada.
             for rid, session in list(self.active.items()):
@@ -462,6 +569,8 @@ class Handler(SimpleHTTPRequestHandler):
                 match = re.fullmatch(r"/api/recordings/([a-f0-9]{32})/file", path)
                 if match:
                     return self._download(match.group(1))
+                if path == "/api/audio-levels":
+                    return self._json(200,engine.audio_levels())
                 if path == "/api/health":
                     return self._json(200,engine.health())
                 if path == "/api/channels":
@@ -558,6 +667,7 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("Encerrando. Aguarde finalização das gravações.")
     finally:
+        engine.audio_monitor.close()
         with engine.lock:
             for rid in list(engine.active):
                 engine._stop_locked(rid)
