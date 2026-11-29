@@ -242,6 +242,17 @@ class Engine:
             for row in rows:
                 source = dict(row)
                 address = source.pop("url")
+                # Show the address without exposing credentials, query parameters or private stream keys.
+                try:
+                    parts = urlsplit(address)
+                    host = parts.hostname or ""
+                    if ":" in host:
+                        host = "[" + host + "]"
+                    port = ":" + str(parts.port) if parts.port else ""
+                    public_path = parts.path if address in {f"rtmp://127.0.0.1:1935/{p}" for p in PREVIEW_PATHS} else ("/••••" if parts.path and parts.path != "/" else "")
+                    source["display_url"] = parts.scheme + "://" + host + port + public_path + ("?••••" if parts.query else "")
+                except ValueError:
+                    source["display_url"] = "Endereço protegido"
                 # Only the public paths of the local MediaMTX pilot are browser-visible.
                 for path in PREVIEW_PATHS:
                     if address == f"rtmp://127.0.0.1:1935/{path}":
