@@ -467,5 +467,5 @@ const oldRender=render;render=()=>{
  renderDashboardInsights();updateClocks();updateAudioRails();void checkPreviewService();
  if(key!==undefined)page?.querySelector('[data-capture="'+key+'"]')?.focus({preventScroll:true});
 };
-render();refresh();setInterval(refresh,2500);setInterval(checkPreviewService,5000);setInterval(refreshAudio,1000);setInterval(updateClocks,1000);
+restoreView();refresh();setInterval(refresh,2500);setInterval(checkPreviewService,5000);setInterval(refreshAudio,1000);setInterval(updateClocks,1000);
 })();

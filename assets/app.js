@@ -15,7 +15,48 @@ function openModal(title,content,isHTML=false){$('modal-title').textContent=titl
 function closeModal(){$('modal').classList.remove('show')}
 function showNotice(){openModal('Estado do Ingest Control','Esta é uma demonstração do layout. O motor RTMP/SRT/SDI, a gravação real, o armazenamento e as notificações ainda não estão conectados. Os botões REC apenas simulam o estado na interface.')}
 const pages=['dashboard','operation','signals','agenda','list','recordings','files','reports','settings'];
-function view(page){if(!pages.includes(page))return;currentPage=page;pages.forEach(p=>{$('page-'+p)?.classList.toggle('hidden',page!==p);$('nav-'+p)?.classList.toggle('active',page===p)});render();window.scrollTo({top:0,behavior:'instant'})}
+const mobileNavigation=matchMedia('(max-width: 820px)');
+function syncNavigation(){
+ const expanded=mobileNavigation.matches?document.body.classList.contains('nav-open'):!document.body.classList.contains('collapsed');
+ const button=$('toggle-navigation');
+ button.setAttribute('aria-expanded',String(expanded));
+ button.setAttribute('aria-label',expanded?'Recolher menu':'Expandir menu');
+ button.querySelector('.collapse-text').textContent=expanded?'Recolher menu':'Expandir menu';
+}
+function toggleNavigation(){
+ document.body.classList.toggle(mobileNavigation.matches?'nav-open':'collapsed');
+ syncNavigation();
+}
+function view(page, updateAddress=true){
+ if(!pages.includes(page))return;
+ currentPage=page;
+ for(const key of pages){
+  $(`page-${key}`)?.classList.toggle('hidden',key!==page);
+  const nav=$(`nav-${key}`);
+  nav?.classList.toggle('active',key===page);
+  if(key===page)nav?.setAttribute('aria-current','page');
+  else nav?.removeAttribute('aria-current');
+ }
+ const closeDrawer=mobileNavigation.matches&&document.body.classList.contains('nav-open');
+ document.body.classList.remove('nav-open');
+ syncNavigation();
+ if(closeDrawer)$('toggle-navigation').focus({preventScroll:true});
+ if(updateAddress&&location.hash!==`#${page}`)history.pushState(null,'',`#${page}`);
+ render();
+ window.scrollTo({top:0,behavior:'instant'});
+}
+function restoreView(){
+ const page=location.hash.slice(1);
+ view(pages.includes(page)?page:'dashboard',false);
+}
+window.addEventListener('hashchange',restoreView);
+mobileNavigation.addEventListener('change',syncNavigation);
+document.addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&document.body.classList.contains('nav-open')){
+  toggleNavigation();
+  $('toggle-navigation').focus();
+ }
+});
 function channelCard(i){
  if(i>1)return `<article class="channel local-channel"><div class="channel-head"><strong>${escapeHTML(NAMES[i])}</strong></div><div class="channel-meter"><span class="rec-state">Não integrado</span></div><div class="channel-controls"><small>Fora do piloto</small></div></article>`;
  const rec=recording[i],name=NAMES[i],status=rec?'<span class="rec-state recording"><span class="rec-dot"></span>REC · SIMULAÇÃO</span>':'<span class="rec-state"><span class="rec-dot"></span>Standby</span>';return `<article class="channel"><div class="channel-head"><strong><span class="signal-dot"></span>${escapeHTML(name)}</strong><span class="signal">ILUSTRATIVO</span></div><div class="video"><img loading="lazy" src="${THUMBS[i]}" alt="Imagem ilustrativa de ${escapeHTML(name)}"><div class="preview-tag">Sem sinal real conectado</div></div><div class="channel-controls">${status}<div class="channel-btns"><button class="mini-control" data-recording="${rec}" onclick="toggleRecord(${i})" aria-label="${rec?'Parar':'Gravar'} canal ${i+1}" title="Gravação simulada">${rec?'■ STOP':'● REC'}</button><button class="mini-control" onclick="channelDetails(${i})" aria-label="Detalhes do canal ${i+1}">⚙</button></div></div></article>`}
@@ -53,7 +94,7 @@ function exportJSON(){const blob=new Blob([JSON.stringify(records,null,2)],{type
 function render(){renderChannels();renderTimeline();renderRecent();renderRecords()}
 function setupForm(){const form=$('schedule-form');form.addEventListener('submit',e=>{e.preventDefault();if(window.ingestLocal)return window.submitLocalSchedule();if($('end').value<=$('start').value){alert('O término deve ser posterior ao início.');return}const rec={};form.querySelectorAll('input,select,textarea').forEach(el=>{if(el.id)rec[el.id]=el.type==='checkbox'?el.checked:el.value});delete rec['signal-url'];records.push(rec);store();form.reset();$('protocol').value='RTMP';document.querySelectorAll('#signal-chips .chip').forEach(b=>b.classList.toggle('on',b.dataset.val==='RTMP'));$('urlwrap').classList.remove('hidden');$('date').value=localDate(new Date());selectedDate=rec.date;view('list');toast('Agendamento salvo localmente. Nenhuma gravação real foi programada no servidor.');});document.querySelectorAll('#signal-chips .chip').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('#signal-chips .chip').forEach(x=>x.classList.remove('on'));b.classList.add('on');$('protocol').value=b.dataset.val;$('urlwrap').classList.toggle('hidden',['SDI','NDI','Arquivo'].includes(b.dataset.val))}));$('date').value=localDate(new Date())}
 function setupSearch(){$('global-search').addEventListener('keydown',e=>{if(e.key!=='Enter')return;const q=e.target.value.trim().toLowerCase();if(!q)return;let i=records.findIndex(r=>(r.program||'').toLowerCase().includes(q));if(i>=0){view('list');details(i);return}if(q.includes('agenda')||q.includes('program'))view('list');else if(q.includes('grava'))view('recordings');else if(q.includes('sinal')||q.includes('canal'))view('signals');else if(q.includes('arquivo'))view('files');else toast('Nenhum registro local corresponde a essa busca.')})}
-setTheme((()=>{try{return localStorage.getItem('ingest-theme')}catch(e){return 'rural'}})()||'rural');setupForm();setupSearch();if(!window.ingestLocal)view('dashboard');
+setTheme((()=>{try{return localStorage.getItem('ingest-theme')}catch(e){return 'rural'}})()||'dark');setupForm();setupSearch();syncNavigation();if(!window.ingestLocal)restoreView();
 
 
 

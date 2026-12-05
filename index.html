@@ -7,11 +7,11 @@
 
 <link rel="stylesheet" href="assets/styles.css"/>
 <style>.schedule-options>summary{cursor:pointer;padding:1rem;font-weight:700}.schedule-options{margin-bottom:1rem;border:1px solid var(--border);border-radius:10px}#schedule-form .foot{flex-wrap:wrap}</style></head>
-<body class="rural">
+<body class="dark">
 <div class="shell">
 <aside aria-label="Menu principal" class="sidebar">
 <div class="brand"><div class="brand-symbol" aria-hidden="true">CR</div><div class="brand-name"><b>Canal Rural</b><small>Operações</small></div></div>
-<nav aria-label="Navegação"><div class="nav-category">Operação</div>
+<nav id="ingest-navigation" aria-label="Navegação"><div class="nav-category">Operação</div>
 <button class="nav active" id="nav-dashboard" title="Visão geral" aria-label="Visão geral" onclick="view('dashboard')"><span class="glyph"><svg aria-hidden="true" class="i-svg" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"></path></svg></span><span class="nav-text">Visão geral</span></button>
 <button class="nav" id="nav-operation" title="Monitor ao vivo" aria-label="Monitor ao vivo" onclick="view('operation')"><span class="glyph"><svg aria-hidden="true" class="i-svg" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="18" rx="2" width="18" x="3" y="3"></rect><path d="M3 9h18M9 9v12"></path></svg></span><span class="nav-text">Monitor ao vivo</span></button>
 <div class="nav-category">Programação</div>
@@ -26,7 +26,7 @@
 <button class="nav" id="nav-settings" title="Configurações" aria-label="Configurações" onclick="view('settings')"><span class="glyph"><svg aria-hidden="true" class="i-svg" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M12 3a2 2 0 0 1 2 2l.3 1 1.5.8 1-.4a2 2 0 0 1 2.6 1l1 1.7-1.4 1.4v2l1.4 1.4-1 1.8a2 2 0 0 1-2.6 1l-1-.4-1.5.8-.3 1a2 2 0 0 1-2 2h-2l-.3-2-1.5-.8-1 .4a2 2 0 0 1-2.6-1l-1-1.8 1.4-1.4v-2L3.6 9l1-1.7a2 2 0 0 1 2.6-1l1 .4 1.5-.8L10 3z"></path><circle cx="12" cy="12" r="2.3"></circle></svg></span><span class="nav-text">Configurações</span></button></nav>
 <div class="side-spacer"></div>
 <div class="side-pill"><span class="dot"></span><b>Modo de demonstração</b><div>Gravação real não conectada</div></div>
-<button class="collapse" onclick="document.body.classList.toggle('collapsed')" title="Recolher menu">☰ <span class="collapse-text">Recolher menu</span></button>
+<button id="toggle-navigation" class="collapse" aria-controls="ingest-navigation" onclick="toggleNavigation()"><span aria-hidden="true">☰</span> <span class="collapse-text">Recolher menu</span></button>
 <div class="sidebar-footer">Canal Rural  /  Operações  ·  v0.7 · piloto</div>
 </aside>
 <main class="main">

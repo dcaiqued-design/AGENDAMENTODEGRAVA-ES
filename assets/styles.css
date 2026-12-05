@@ -547,3 +547,77 @@ body.rural {
 .local-channel .channel-telemetry small{letter-spacing:.035em;text-transform:uppercase}
 .attention-metrics b{overflow-wrap:anywhere;text-align:right;min-width:0}
 @media(max-width:600px){.technical-fields,.overview-chart-row{grid-template-columns:1fr}}
+
+/* Navegação e superfícies do Ingest */
+body.dark {
+  --bg: #0b101a;
+  --card: #171f2de8;
+  --border: #a0bbdf29;
+  --input: #1d293b;
+  --text: #eef5ff;
+  --muted: #b6c5da;
+  --blue: #6ab0ff;
+  --blue2: #235fc1;
+  --softblue: #1a3557;
+  --shadow: 0 12px 32px #050a1466;
+  background:
+    radial-gradient(ellipse at 72% 0%, #282651 0, transparent 36%),
+    radial-gradient(ellipse at 6% 86%, #183e64 0, transparent 40%),
+    radial-gradient(ellipse at 98% 76%, #103748 0, transparent 38%),
+    var(--bg);
+  background-attachment: fixed;
+}
+body .sidebar {
+  top: 12px;
+  margin: 12px 0 12px 12px;
+  height: calc(100dvh - 24px);
+  border: 1px solid #adccfa30;
+  border-radius: 20px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+body.dark .sidebar {
+  background: linear-gradient(145deg, #202e43ed, #142538ed 60%, #1b3860e8);
+  box-shadow: var(--shadow);
+}
+body.dark .topbar {
+  background: #101725ed;
+  border-top: 0;
+  backdrop-filter: blur(16px);
+}
+body.dark :is(.card,.sectioncard) {
+  background: linear-gradient(145deg,#223046b0,transparent 56%),var(--card);
+  border-radius: 17px;
+}
+body.dark .nav.active {
+  background: linear-gradient(100deg,#174da0,#1a5fbd);
+  border-color: #85baff70;
+  box-shadow: 0 5px 18px #071a3a55;
+}
+body .sidebar .nav { min-height: 40px; }
+body .sidebar .collapse {
+  position: sticky;
+  bottom: 0;
+  min-height: 42px;
+  z-index: 1;
+  background: var(--sidebar2);
+}
+body.dark .btn.primary { background: #235fc1; color: #fff; }
+body.dark .btn.primary:hover { background: #194d9d; }
+@media(max-width:820px){
+  body .sidebar { margin-left: 6px; top: 6px; height: calc(100dvh - 12px); border-radius: 14px; }
+  body.nav-open .sidebar {
+    width: min(230px,84vw) !important;
+    position: fixed;
+    left: 0;
+    top: 0;
+    box-shadow: 0 0 0 100vmax #050b16a6;
+  }
+  body.nav-open .main { margin-left: 71px; }
+  body.nav-open .sidebar .nav { justify-content: flex-start !important; padding-inline: 12px !important; }
+  body.nav-open .sidebar :is(.brand-name,.nav-text,.nav-category,.collapse-text) { display: revert !important; }
+}
+@media(prefers-reduced-motion:reduce){
+  html { scroll-behavior: auto; }
+  .sidebar .nav { transition: none; }
+}
